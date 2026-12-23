@@ -3,10 +3,14 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.PhoneAuthCredential
@@ -16,6 +20,7 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -44,6 +49,24 @@ fun toE164Phone(raw: String): String {
 
 object PhoneOtpHelper {
     private const val TAG = "PhoneOtpHelper"
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val e164Regex = Regex("^\\+[1-9][0-9]{7,14}$")
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    private fun ensureFirebaseAuth(context: Context): FirebaseAuth {
+        val appContext = context.applicationContext
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        }
+        return Firebase.auth
+    }
 
     fun sendOtp(
         context: Context,
@@ -55,70 +78,98 @@ object PhoneOtpHelper {
         onFailure: (String) -> Unit
     ) {
         val activity = context.findActivity()
-        if (activity == null) {
-            onFailure(
-                if (bn) "OTP পাঠানোর জন্য অ্যাক্টিভিটি পাওয়া যায়নি।"
-                else "Unable to send OTP without an active screen context."
-            )
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            runOnMain {
+                onFailure(
+                    if (bn) "OTP পাঠানোর জন্য অ্যাক্টিভিটি প্রস্তুত নয়। আবার চেষ্টা করুন।"
+                    else "Screen is not ready to send OTP. Please try again."
+                )
+            }
             return
         }
 
         val e164Phone = toE164Phone(rawPhone)
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                onAutoVerified(credential)
+        if (!e164Regex.matches(e164Phone)) {
+            runOnMain {
+                onFailure(
+                    if (bn) "সঠিক মোবাইল নম্বর দিন (যেমন: 015XXXXXXXX বা +88015XXXXXXXX)।"
+                    else "Invalid phone number format. Use e.g. 015XXXXXXXX."
+                )
             }
-
-            override fun onVerificationFailed(e: FirebaseException) {
-                Log.w(TAG, "Phone OTP failed: ${e.message}", e)
-                onFailure(friendlyFirebaseError(e, bn))
-            }
-
-            override fun onCodeSent(
-                verificationId: String,
-                token: PhoneAuthProvider.ForceResendingToken
-            ) {
-                onCodeSent(verificationId, token, e164Phone)
-            }
+            return
         }
 
-        val optionsBuilder = PhoneAuthOptions.newBuilder(Firebase.auth)
-            .setPhoneNumber(e164Phone)
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(activity)
-            .setCallbacks(callbacks)
-        if (resendToken != null) {
-            optionsBuilder.setForceResendingToken(resendToken)
-        }
+        val completed = AtomicBoolean(false)
+
         try {
+            val auth = ensureFirebaseAuth(context)
+
+            val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+                override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    if (completed.compareAndSet(false, true)) {
+                        runOnMain { onAutoVerified(credential) }
+                    }
+                }
+
+                override fun onVerificationFailed(e: FirebaseException) {
+                    Log.w(TAG, "Phone OTP failed: ${e.message}", e)
+                    if (completed.compareAndSet(false, true)) {
+                        val msg = friendlyFirebaseError(e, bn)
+                        runOnMain { onFailure(msg) }
+                    }
+                }
+
+                override fun onCodeSent(
+                    verificationId: String,
+                    token: PhoneAuthProvider.ForceResendingToken
+                ) {
+                    if (completed.compareAndSet(false, true)) {
+                        runOnMain { onCodeSent(verificationId, token, e164Phone) }
+                    }
+                }
+            }
+
+            val optionsBuilder = PhoneAuthOptions.newBuilder(auth)
+                .setPhoneNumber(e164Phone)
+                .setTimeout(60L, TimeUnit.SECONDS)
+                .setActivity(activity)
+                .setCallbacks(callbacks)
+            if (resendToken != null) {
+                optionsBuilder.setForceResendingToken(resendToken)
+            }
             PhoneAuthProvider.verifyPhoneNumber(optionsBuilder.build())
-        } catch (e: Exception) {
-            Log.e(TAG, "verifyPhoneNumber threw", e)
-            onFailure(friendlyFirebaseError(e, bn))
+        } catch (t: Throwable) {
+            Log.e(TAG, "sendOtp threw unexpected error", t)
+            if (completed.compareAndSet(false, true)) {
+                val msg = friendlyFirebaseError(t, bn)
+                runOnMain { onFailure(msg) }
+            }
         }
     }
 
-    suspend fun verifyOtpCode(verificationId: String, otpCode: String): Result<Unit> {
+    suspend fun verifyOtpCode(context: Context, verificationId: String, otpCode: String): Result<Unit> {
         return try {
+            ensureFirebaseAuth(context)
             val credential = PhoneAuthProvider.getCredential(verificationId, otpCode)
-            verifyWithCredential(credential)
+            verifyWithCredential(context, credential)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
-    suspend fun verifyWithCredential(credential: PhoneAuthCredential): Result<Unit> {
+    suspend fun verifyWithCredential(context: Context, credential: PhoneAuthCredential): Result<Unit> {
         return try {
-            Firebase.auth.signInWithCredential(credential).await()
+            val auth = ensureFirebaseAuth(context)
+            auth.signInWithCredential(credential).await()
             // Sign out of temporary Firebase Phone Auth session so app login stays strictly Number + Password.
-            Firebase.auth.signOut()
+            auth.signOut()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
@@ -139,11 +190,24 @@ object PhoneOtpHelper {
                 if (bn) "অনেকবার চেষ্টা করা হয়েছে বা SMS কোটা শেষ। কিছুক্ষণ পর আবার চেষ্টা করুন।"
                 else "Too many OTP requests or SMS quota exceeded. Please try again later."
             code == "ERROR_OPERATION_NOT_ALLOWED" || msg.contains("operation is not allowed", ignoreCase = true) ->
-                if (bn) "Firebase Console-এ Phone Auth চালু করা নেই। Project gen-lang-client-0916810021 → Authentication → Sign-in method → Phone enable করুন।"
+                if (bn) "Firebase Console-এ Phone Auth চালু নেই। Project gen-lang-client-0916810021 → Authentication → Sign-in method → Phone enable করুন।"
                 else "Phone Auth is not enabled yet. Enable Phone in Firebase Console (gen-lang-client-0916810021 → Authentication → Sign-in method → Phone)."
+            code == "ERROR_APP_NOT_AUTHORIZED" ||
+                code == "ERROR_INVALID_APP_CREDENTIAL" ||
+                code == "ERROR_MISSING_CLIENT_IDENTIFIER" ||
+                msg.contains("app identifier", ignoreCase = true) ||
+                msg.contains("PLAY_INTEGRITY", ignoreCase = true) ->
+                if (bn) "Firebase Console-এ অ্যাপের SHA-1 ও SHA-256 fingerprint যোগ করুন এবং Phone Auth / Play Integrity চালু করুন।"
+                else "App verification failed. Add SHA-1 & SHA-256 fingerprints in Firebase Console and enable Play Integrity / Phone Auth."
+            code == "ERROR_CAPTCHA_CHECK_FAILED" || msg.contains("captcha", ignoreCase = true) ->
+                if (bn) "reCAPTCHA ভেরিফিকেশন সম্পন্ন হয়নি। আবার চেষ্টা করুন।"
+                else "reCAPTCHA check failed. Please try again."
             msg.contains("BILLING", ignoreCase = true) || msg.contains("billing-not-enabled", ignoreCase = true) ->
                 if (bn) "রিয়েল SMS OTP পাঠাতে Firebase Blaze plan চালু থাকতে হবে, অথবা Firebase Console-এ test phone number যোগ করুন।"
                 else "Real SMS OTP requires Firebase Blaze plan (or add test phone numbers in Firebase Console)."
+            error is IllegalStateException && msg.contains("Default FirebaseApp", ignoreCase = true) ->
+                if (bn) "Firebase কনফিগারেশন লোড হয়নি। অনুগ্রহ করে সঠিক APK টি ব্যবহার করুন।"
+                else "Firebase is not initialized properly in this build."
             else ->
                 error.localizedMessage ?: if (bn) "OTP ভেরিফিকেশন ব্যর্থ হয়েছে।" else "OTP verification failed."
         }

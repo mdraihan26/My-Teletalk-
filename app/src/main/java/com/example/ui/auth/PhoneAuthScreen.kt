@@ -214,7 +214,7 @@ fun PhoneAuthScreen(
         scope.launch {
             isLoading = true
             errorMessage = null
-            PhoneOtpHelper.verifyWithCredential(credential)
+            PhoneOtpHelper.verifyWithCredential(context, credential)
                 .onSuccess { finishVerifiedAction(isRegister) }
                 .onFailure { err ->
                     isLoading = false
@@ -816,7 +816,7 @@ fun PhoneAuthScreen(
                                         isLoading = true
                                         errorMessage = null
                                         scope.launch {
-                                            PhoneOtpHelper.verifyOtpCode(vId, otpInput)
+                                            PhoneOtpHelper.verifyOtpCode(context, vId, otpInput)
                                                 .onSuccess { finishVerifiedAction(isRegister) }
                                                 .onFailure { err ->
                                                     isLoading = false
