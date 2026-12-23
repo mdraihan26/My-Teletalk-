@@ -1,0 +1,191 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.phoneNumber is string && data.phoneNumber.size() <= 20 &&
+        data.email is string && data.email.size() <= 120 &&
+        data.gender is string && data.gender in ['Male', 'Female', 'Other', ''] &&
+        data.birthday is string && data.birthday.size() <= 40 &&
+        data.address is string && data.address.size() <= 160 &&
+        data.balance is number && data.balance >= 0 && data.balance <= 1000000 &&
+        data.dataMb is number && data.dataMb >= 0 && data.dataMb <= 10000000 &&
+        data.minutes is number && data.minutes >= 0 && data.minutes <= 1000000 &&
+        data.smsCount is int && data.smsCount >= 0 && data.smsCount <= 1000000 &&
+        data.telePoints is int && data.telePoints >= 0 && data.telePoints <= 10000000 &&
+        data.languageCode is string && data.languageCode in ['en', 'bn'] &&
+        data.referralCode is string && data.referralCode.size() <= 32 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.type is string && data.type in ['RECHARGE', 'TRANSFER', 'OFFER', 'TELEPLAN', 'POINTS_REDEEM', 'BONUS'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subtitle is string && data.subtitle.size() <= 160 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000 &&
+        data.pointsDelta is int && data.pointsDelta >= -1000000 && data.pointsDelta <= 1000000 &&
+        data.targetPhone is string && data.targetPhone.size() <= 20 &&
+        data.dataMbDelta is number && data.dataMbDelta >= 0 && data.dataMbDelta <= 10000000 &&
+        data.minutesDelta is number && data.minutesDelta >= 0 && data.minutesDelta <= 100000 &&
+        data.smsDelta is int && data.smsDelta >= 0 && data.smsDelta <= 100000 &&
+        data.validityDays is int && data.validityDays >= 0 && data.validityDays <= 3650 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidActivePack(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category in ['Internet', 'Minutes', 'SMS', 'Bundle', 'Teleplan', 'Free'] &&
+        data.dataMb is number && data.dataMb >= 0 && data.dataMb <= 10000000 &&
+        data.minutes is number && data.minutes >= 0 && data.minutes <= 100000 &&
+        data.smsCount is int && data.smsCount >= 0 && data.smsCount <= 100000 &&
+        data.validityLabel is string && data.validityLabel.size() >= 1 && data.validityLabel.size() <= 40 &&
+        data.price is number && data.price >= 0 && data.price <= 100000 &&
+        data.activatedAt is timestamp && data.activatedAt <= request.time;
+    }
+
+    function isValidNotification(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 400 &&
+        data.category is string && data.category in ['TRANSACTION', 'OFFER', 'SYSTEM', 'SECURITY'] &&
+        data.seen is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // Per-user account document (PII restricted exclusively to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'phoneNumber', 'email', 'gender', 'birthday',
+          'address', 'balance', 'dataMb', 'minutes', 'smsCount', 'telePoints',
+          'languageCode', 'referralCode', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'phoneNumber', 'email', 'gender', 'birthday',
+          'address', 'balance', 'dataMb', 'minutes', 'smsCount', 'telePoints',
+          'languageCode', 'referralCode', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserAccount(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'phoneNumber', 'email', 'gender', 'birthday', 'address', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'languageCode', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'balance', 'dataMb', 'minutes', 'smsCount', 'telePoints', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Immutable transaction history
+      match /transactions/{transactionId} {
+        allow get: if isOwner(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(transactionId) &&
+          incoming().keys().hasAll([
+            'userId', 'type', 'title', 'subtitle', 'amount', 'pointsDelta',
+            'targetPhone', 'dataMbDelta', 'minutesDelta', 'smsDelta', 'validityDays', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'type', 'title', 'subtitle', 'amount', 'pointsDelta',
+            'targetPhone', 'dataMbDelta', 'minutesDelta', 'smsDelta', 'validityDays', 'createdAt'
+          ]) &&
+          isValidTransaction(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      // Active packs
+      match /activePacks/{packId} {
+        allow get: if isOwner(userId) && isValidId(packId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(packId) &&
+          incoming().keys().hasAll([
+            'userId', 'name', 'category', 'dataMb', 'minutes', 'smsCount',
+            'validityLabel', 'price', 'activatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'name', 'category', 'dataMb', 'minutes', 'smsCount',
+            'validityLabel', 'price', 'activatedAt'
+          ]) &&
+          isValidActivePack(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(packId);
+      }
+
+      // Personal notifications
+      match /notifications/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(notificationId) &&
+          incoming().keys().hasAll([
+            'userId', 'title', 'body', 'category', 'seen', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'body', 'category', 'seen', 'createdAt'
+          ]) &&
+          isValidNotification(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(notificationId) &&
+          isValidNotification(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['seen']);
+
+        allow delete: if isOwner(userId) && isValidId(notificationId);
+      }
+    }
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Cloud-synced My Teletalk user account profile, balances, and language preference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the account owner." },
+        "displayName": { "type": "string", "description": "Subscriber display name." },
+        "phoneNumber": { "type": "string", "description": "Subscriber Teletalk phone number." },
+        "email": { "type": "string", "description": "Subscriber email address." },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Other", ""] },
+        "birthday": { "type": "string", "description": "Formatted date of birth." },
+        "address": { "type": "string", "description": "Subscriber address." },
+        "balance": { "type": "number", "description": "Account balance in BDT." },
+        "dataMb": { "type": "number", "description": "Available internet balance in MB." },
+        "minutes": { "type": "number", "description": "Available voice minutes." },
+        "smsCount": { "type": "integer", "description": "Available SMS balance." },
+        "telePoints": { "type": "integer", "description": "Available TelePoints rewards." },
+        "languageCode": { "type": "string", "enum": ["en", "bn"] },
+        "referralCode": { "type": "string", "description": "Subscriber referral code." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "phoneNumber",
+        "email",
+        "gender",
+        "birthday",
+        "address",
+        "balance",
+        "dataMb",
+        "minutes",
+        "smsCount",
+        "telePoints",
+        "languageCode",
+        "referralCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TelecomTransaction": {
+      "title": "TelecomTransaction",
+      "description": "Immutable record of a recharge, transfer, offer activation, Teleplan purchase, or TelePoints redemption.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "type": { "type": "string", "enum": ["RECHARGE", "TRANSFER", "OFFER", "TELEPLAN", "POINTS_REDEEM", "BONUS"] },
+        "title": { "type": "string", "description": "Short transaction title." },
+        "subtitle": { "type": "string", "description": "Secondary transaction detail." },
+        "amount": { "type": "number", "description": "BDT amount involved." },
+        "pointsDelta": { "type": "integer", "description": "TelePoints gained or spent." },
+        "targetPhone": { "type": "string", "description": "Recipient phone number if applicable." },
+        "dataMbDelta": { "type": "number", "description": "Internet MB granted." },
+        "minutesDelta": { "type": "number", "description": "Voice minutes granted." },
+        "smsDelta": { "type": "integer", "description": "SMS granted." },
+        "validityDays": { "type": "integer", "description": "Validity in days (0 for unlimited/NA)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": [
+        "userId",
+        "type",
+        "title",
+        "subtitle",
+        "amount",
+        "pointsDelta",
+        "targetPhone",
+        "dataMbDelta",
+        "minutesDelta",
+        "smsDelta",
+        "validityDays",
+        "createdAt"
+      ]
+    },
+    "ActivePack": {
+      "title": "ActivePack",
+      "description": "Active telecom pack owned by the subscriber.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Pack label." },
+        "category": { "type": "string", "enum": ["Internet", "Minutes", "SMS", "Bundle", "Teleplan", "Free"] },
+        "dataMb": { "type": "number", "description": "Internet allocation in MB." },
+        "minutes": { "type": "number", "description": "Voice allocation in minutes." },
+        "smsCount": { "type": "integer", "description": "SMS allocation." },
+        "validityLabel": { "type": "string", "description": "Human-readable validity label." },
+        "price": { "type": "number", "description": "Pack price in BDT." },
+        "activatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when activated." }
+      },
+      "required": [
+        "userId",
+        "name",
+        "category",
+        "dataMb",
+        "minutes",
+        "smsCount",
+        "validityLabel",
+        "price",
+        "activatedAt"
+      ]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "In-app notification entry for a subscriber.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Notification title." },
+        "body": { "type": "string", "description": "Notification message body." },
+        "category": { "type": "string", "enum": ["TRANSACTION", "OFFER", "SYSTEM", "SECURITY"] },
+        "seen": { "type": "boolean", "description": "Whether the notification has been read." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["userId", "title", "body", "category", "seen", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Per-user My Teletalk account document containing PII, wallet balance, usage balances, and preferences."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TelecomTransaction" },
+      "description": "Per-user immutable transaction and usage history entries."
+    },
+    "/users/{userId}/activePacks/{packId}": {
+      "schema": { "$ref": "#/entities/ActivePack" },
+      "description": "Per-user active internet, minute, SMS, bundle, and Teleplan packs."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Per-user notification inbox."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "My Teletalk",
+  "description": "Updated My Teletalk telecom companion app featuring balance & usage dashboard, internet/minute/SMS/bundle offers, custom Teleplan builder, recharge, balance transfer, TelePoints, Alljobs portal, and bilingual Bangla/English interface.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
