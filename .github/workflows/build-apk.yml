@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -96,3 +96,15 @@ jobs:
           name: My-Teletalk-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Prepare Release APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/My-Teletalk.apk
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: My Teletalk (Latest APK)
+          body: Automatically built My Teletalk Android APK from GitHub Actions. Download `My-Teletalk.apk` below to install on your phone.
+          files: app/build/outputs/apk/debug/My-Teletalk.apk
+          make_latest: true
