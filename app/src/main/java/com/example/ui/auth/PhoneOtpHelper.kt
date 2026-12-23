@@ -206,8 +206,8 @@ object PhoneOtpHelper {
                 if (bn) "রিয়েল SMS OTP পাঠাতে Firebase Blaze plan চালু থাকতে হবে, অথবা Firebase Console-এ test phone number যোগ করুন।"
                 else "Real SMS OTP requires Firebase Blaze plan (or add test phone numbers in Firebase Console)."
             error is IllegalStateException && msg.contains("Default FirebaseApp", ignoreCase = true) ->
-                if (bn) "Firebase কনফিগারেশন লোড হয়নি। অনুগ্রহ করে সঠিক APK টি ব্যবহার করুন।"
-                else "Firebase is not initialized properly in this build."
+                if (bn) "এই APK build-এ Firebase config (google-services.json) যুক্ত করা হয়নি। GitHub Secret-এ GOOGLE_SERVICES_JSON যোগ করে পুনরায় build করুন।"
+                else "Firebase config (google-services.json) is missing in this APK build. Add the GOOGLE_SERVICES_JSON GitHub Secret and rebuild."
             else ->
                 error.localizedMessage ?: if (bn) "OTP ভেরিফিকেশন ব্যর্থ হয়েছে।" else "OTP verification failed."
         }

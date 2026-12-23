@@ -67,6 +67,27 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Found app/google-services.json in repository."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON."
+          else
+            echo "### Missing Firebase Config (google-services.json)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Real SMS OTP requires \`app/google-services.json\` inside the APK." >> "$GITHUB_STEP_SUMMARY"
+            echo "Fix: Go to **Repo Settings -> Secrets and variables -> Actions -> New repository secret**, name it **\`GOOGLE_SERVICES_JSON\`**, and paste the contents of your \`google-services.json\` downloaded from Firebase Console (\`gen-lang-client-0916810021\`)." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::app/google-services.json is missing. Add repository secret GOOGLE_SERVICES_JSON and re-run."
+            exit 1
+          fi
+          grep -q "com.aistudio.myteletalk.tkqbnm" app/google-services.json || {
+            echo "::error::app/google-services.json does not contain package com.aistudio.myteletalk.tkqbnm"
+            exit 1
+          }
+
       - name: Build Debug APK
         run: |
           set -o pipefail
