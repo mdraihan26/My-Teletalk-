@@ -1,5 +1,7 @@
 package com.example.ui.auth
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -133,6 +135,7 @@ fun PhoneAuthScreen(
     var step by remember { mutableStateOf(AuthStep.LOGIN) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var otpConfigBlocked by remember { mutableStateOf(false) }
     var successBanner by remember { mutableStateOf<String?>(null) }
 
     // Login state
@@ -241,6 +244,7 @@ fun PhoneAuthScreen(
         { targetPhone, isRegister, token ->
             isLoading = true
             errorMessage = null
+            otpConfigBlocked = false
             PhoneOtpHelper.sendOtp(
                 context = context,
                 rawPhone = targetPhone,
@@ -248,6 +252,7 @@ fun PhoneAuthScreen(
                 bn = bn,
                 onCodeSent = { vId, newToken, e164 ->
                     isLoading = false
+                    otpConfigBlocked = false
                     verificationId = vId
                     resendToken = newToken
                     otpSentToE164 = e164
@@ -258,9 +263,10 @@ fun PhoneAuthScreen(
                 onAutoVerified = { credential ->
                     handleAutoVerified(credential, isRegister)
                 },
-                onFailure = { msg ->
+                onFailure = { msg, blocked ->
                     isLoading = false
                     errorMessage = msg
+                    otpConfigBlocked = blocked && isRegister
                 }
             )
         }
@@ -286,6 +292,7 @@ fun PhoneAuthScreen(
                     TextButton(
                         onClick = {
                             errorMessage = null
+                            otpConfigBlocked = false
                             successBanner = null
                             step = when (step) {
                                 AuthStep.OTP_VERIFY_REGISTER -> AuthStep.REGISTER
@@ -333,6 +340,7 @@ fun PhoneAuthScreen(
                             Surface(
                                 onClick = {
                                     errorMessage = null
+                                    otpConfigBlocked = false
                                     successBanner = null
                                     step = tabStep
                                 },
@@ -586,6 +594,7 @@ fun PhoneAuthScreen(
                                     onValueChange = {
                                         regPhone = it.filter { c -> c.isDigit() || c == '+' }.take(16)
                                         errorMessage = null
+                                        otpConfigBlocked = false
                                     },
                                     label = { Text(strings.phoneNumber) },
                                     placeholder = { Text("015XXXXXXXX") },
@@ -954,6 +963,96 @@ fun PhoneAuthScreen(
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.padding(12.dp)
                                 )
+                            }
+                        }
+
+                        if (currentStep == AuthStep.REGISTER && otpConfigBlocked && pendingRegistration != null) {
+                            Surface(
+                                color = TeletalkGreenContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, TeletalkGreen.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = if (bn) {
+                                            "Firebase Console সেটিংসের কারণে এখন SMS OTP যাচ্ছে না। চাইলে OTP ছাড়াই শুধু নম্বর ও পাসওয়ার্ড দিয়ে এখনই একাউন্ট তৈরি করে অ্যাপ ব্যবহার করতে পারবেন।"
+                                        } else {
+                                            "SMS OTP is blocked by Firebase Console settings right now. You can register now with your number and password only (without SMS verification)."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TeletalkGreenDark,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val normalized = repository.normalizePhone(regPhone)
+                                            if (normalized.length < 10) {
+                                                errorMessage = if (bn) "সঠিক মোবাইল নম্বর দিন।" else "Enter a valid mobile number."
+                                                return@Button
+                                            }
+                                            if (regPassword.length < 6) {
+                                                errorMessage = if (bn) "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।" else "Password must be at least 6 characters."
+                                                return@Button
+                                            }
+                                            if (regPassword != regConfirmPassword) {
+                                                errorMessage = if (bn) "দুইটি পাসওয়ার্ড মেলেনি।" else "Passwords do not match."
+                                                return@Button
+                                            }
+                                            pendingRegistration = PendingRegistration(
+                                                phone = normalized,
+                                                password = regPassword,
+                                                name = regName.trim().ifEmpty { "Teletalk Subscriber" },
+                                                gender = regGender,
+                                                birthday = regBirthday.trim(),
+                                                address = regAddress.trim().ifEmpty { "Dhaka, Bangladesh" }
+                                            )
+                                            isLoading = true
+                                            errorMessage = null
+                                            otpConfigBlocked = false
+                                            scope.launch {
+                                                finishVerifiedAction(true)
+                                            }
+                                        },
+                                        enabled = !isLoading,
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = TeletalkGreenDark,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("reg_continue_without_otp_button")
+                                    ) {
+                                        Text(
+                                            text = if (bn) "OTP ছাড়াই একাউন্ট তৈরি করুন" else "Register Without OTP",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                val intent = Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse("https://console.firebase.google.com/project/gen-lang-client-0916810021/authentication/providers")
+                                                )
+                                                context.startActivity(intent)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("open_firebase_console_button")
+                                    ) {
+                                        Text(
+                                            text = if (bn) "Firebase Console খুলুন" else "Open Firebase Console",
+                                            color = TeletalkGreenDark,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

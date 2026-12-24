@@ -75,14 +75,15 @@ object PhoneOtpHelper {
         bn: Boolean,
         onCodeSent: (verificationId: String, token: PhoneAuthProvider.ForceResendingToken, e164Phone: String) -> Unit,
         onAutoVerified: (credential: PhoneAuthCredential) -> Unit,
-        onFailure: (String) -> Unit
+        onFailure: (message: String, isConfigBlocked: Boolean) -> Unit
     ) {
         val activity = context.findActivity()
         if (activity == null || activity.isFinishing || activity.isDestroyed) {
             runOnMain {
                 onFailure(
                     if (bn) "OTP পাঠানোর জন্য অ্যাক্টিভিটি প্রস্তুত নয়। আবার চেষ্টা করুন।"
-                    else "Screen is not ready to send OTP. Please try again."
+                    else "Screen is not ready to send OTP. Please try again.",
+                    false
                 )
             }
             return
@@ -93,7 +94,8 @@ object PhoneOtpHelper {
             runOnMain {
                 onFailure(
                     if (bn) "সঠিক মোবাইল নম্বর দিন (যেমন: 015XXXXXXXX বা +88015XXXXXXXX)।"
-                    else "Invalid phone number format. Use e.g. 015XXXXXXXX."
+                    else "Invalid phone number format. Use e.g. 015XXXXXXXX.",
+                    false
                 )
             }
             return
@@ -115,7 +117,8 @@ object PhoneOtpHelper {
                     Log.w(TAG, "Phone OTP failed: ${e.message}", e)
                     if (completed.compareAndSet(false, true)) {
                         val msg = friendlyFirebaseError(e, bn)
-                        runOnMain { onFailure(msg) }
+                        val blocked = isConfigBlockedError(e)
+                        runOnMain { onFailure(msg, blocked) }
                     }
                 }
 
@@ -142,7 +145,8 @@ object PhoneOtpHelper {
             Log.e(TAG, "sendOtp threw unexpected error", t)
             if (completed.compareAndSet(false, true)) {
                 val msg = friendlyFirebaseError(t, bn)
-                runOnMain { onFailure(msg) }
+                val blocked = isConfigBlockedError(t)
+                runOnMain { onFailure(msg, blocked) }
             }
         }
     }
@@ -173,9 +177,27 @@ object PhoneOtpHelper {
         }
     }
 
-    fun friendlyFirebaseError(error: Throwable, bn: Boolean): String {
+    fun isConfigBlockedError(error: Throwable): Boolean {
         val code = (error as? FirebaseAuthException)?.errorCode.orEmpty()
         val msg = error.message.orEmpty()
+        return code == "ERROR_OPERATION_NOT_ALLOWED" ||
+            code == "ERROR_APP_NOT_AUTHORIZED" ||
+            code == "ERROR_INVALID_APP_CREDENTIAL" ||
+            code == "ERROR_MISSING_CLIENT_IDENTIFIER" ||
+            msg.contains("operation is not allowed", ignoreCase = true) ||
+            msg.contains("region", ignoreCase = true) ||
+            msg.contains("SMS unable to be sent", ignoreCase = true) ||
+            msg.contains("BILLING", ignoreCase = true) ||
+            msg.contains("billing-not-enabled", ignoreCase = true) ||
+            msg.contains("app identifier", ignoreCase = true) ||
+            msg.contains("PLAY_INTEGRITY", ignoreCase = true) ||
+            (error is IllegalStateException && msg.contains("Default FirebaseApp", ignoreCase = true))
+    }
+
+    fun friendlyFirebaseError(error: Throwable, bn: Boolean): String {
+        val code = (error as? FirebaseAuthException)?.errorCode.orEmpty()
+        val msg = error.message.orEmpty().trim()
+        val detail = if (msg.isNotEmpty()) "\n(${msg.take(180)})" else ""
         return when {
             error is FirebaseAuthInvalidCredentialsException || code == "ERROR_INVALID_PHONE_NUMBER" ->
                 if (bn) "সঠিক মোবাইল নম্বর দিন (যেমন: 015XXXXXXXX বা +88015XXXXXXXX)।"
@@ -189,22 +211,25 @@ object PhoneOtpHelper {
             error is FirebaseTooManyRequestsException || code == "ERROR_QUOTA_EXCEEDED" ->
                 if (bn) "অনেকবার চেষ্টা করা হয়েছে বা SMS কোটা শেষ। কিছুক্ষণ পর আবার চেষ্টা করুন।"
                 else "Too many OTP requests or SMS quota exceeded. Please try again later."
+            msg.contains("region", ignoreCase = true) || msg.contains("SMS unable to be sent", ignoreCase = true) ->
+                if (bn) "Firebase Console-এ বাংলাদেশ (+880) SMS Region বন্ধ আছে। Authentication → Settings → SMS region policy-তে Bangladesh (BD) চালু করুন।$detail"
+                else "Bangladesh (+880) SMS is blocked by Firebase SMS region policy. Enable Bangladesh (BD) under Authentication → Settings → SMS region policy.$detail"
             code == "ERROR_OPERATION_NOT_ALLOWED" || msg.contains("operation is not allowed", ignoreCase = true) ->
-                if (bn) "Firebase Console-এ Phone Auth চালু নেই। Project gen-lang-client-0916810021 → Authentication → Sign-in method → Phone enable করুন।"
-                else "Phone Auth is not enabled yet. Enable Phone in Firebase Console (gen-lang-client-0916810021 → Authentication → Sign-in method → Phone)."
+                if (bn) "Firebase Console-এ Phone Auth চালু নেই (অথবা Save করা হয়নি)। Authentication → Sign-in method → Phone চালু করে Save চাপুন।$detail"
+                else "Phone Auth is not enabled yet (or not saved). Enable Phone in Firebase Console (gen-lang-client-0916810021 → Authentication → Sign-in method → Phone).$detail"
             code == "ERROR_APP_NOT_AUTHORIZED" ||
                 code == "ERROR_INVALID_APP_CREDENTIAL" ||
                 code == "ERROR_MISSING_CLIENT_IDENTIFIER" ||
                 msg.contains("app identifier", ignoreCase = true) ||
                 msg.contains("PLAY_INTEGRITY", ignoreCase = true) ->
-                if (bn) "Firebase Console-এ অ্যাপের SHA-1 ও SHA-256 fingerprint যোগ করুন এবং Phone Auth / Play Integrity চালু করুন।"
-                else "App verification failed. Add SHA-1 & SHA-256 fingerprints in Firebase Console and enable Play Integrity / Phone Auth."
+                if (bn) "Firebase Console-এ অ্যাপের SHA-1 ও SHA-256 fingerprint যোগ করুন এবং Play Integrity চালু করুন।$detail"
+                else "App verification failed. Add SHA-1 & SHA-256 fingerprints in Firebase Console and enable Play Integrity / Phone Auth.$detail"
             code == "ERROR_CAPTCHA_CHECK_FAILED" || msg.contains("captcha", ignoreCase = true) ->
                 if (bn) "reCAPTCHA ভেরিফিকেশন সম্পন্ন হয়নি। আবার চেষ্টা করুন।"
                 else "reCAPTCHA check failed. Please try again."
             msg.contains("BILLING", ignoreCase = true) || msg.contains("billing-not-enabled", ignoreCase = true) ->
-                if (bn) "রিয়েল SMS OTP পাঠাতে Firebase Blaze plan চালু থাকতে হবে, অথবা Firebase Console-এ test phone number যোগ করুন।"
-                else "Real SMS OTP requires Firebase Blaze plan (or add test phone numbers in Firebase Console)."
+                if (bn) "রিয়েল SMS OTP পাঠাতে Firebase Blaze plan চালু থাকতে হবে, অথবা Firebase Console-এ test phone number যোগ করুন।$detail"
+                else "Real SMS OTP requires Firebase Blaze plan (or add test phone numbers in Firebase Console).$detail"
             error is IllegalStateException && msg.contains("Default FirebaseApp", ignoreCase = true) ->
                 if (bn) "এই APK build-এ Firebase config (google-services.json) যুক্ত করা হয়নি। GitHub Secret-এ GOOGLE_SERVICES_JSON যোগ করে পুনরায় build করুন।"
                 else "Firebase config (google-services.json) is missing in this APK build. Add the GOOGLE_SERVICES_JSON GitHub Secret and rebuild."
